@@ -30,4 +30,4 @@ setInterval(()=>{for(const room of rooms.values()){if(room.failed||room.complete
  }
  if(room.failed&&Date.now()-room.failedAt>1500){room.failed=false;for(const p of room.players.values()){p.x=p.spawnX;p.y=452;p.vy=0;p.finished=false;p.input={}}}
  room.completed=room.players.size>=room.required&&[...room.players.values()].every(p=>p.finished);broadcast(room)}}},30);
-httpServer.listen(port,()=>console.log('listening on '+port));
+httpServer.listen(port,()=>console.log('listening on '+port);
