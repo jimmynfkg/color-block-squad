@@ -558,7 +558,7 @@
         if (adminModal.classList.contains('hidden')) {
           openAdminModal();
         } else {
-          adminModal.classList.add('hidden');
+          closeAdminModal();
         }
         return;
       }
@@ -614,6 +614,11 @@
     }
     toggleAdminBtn.addEventListener('click', openAdminModal);
     closeAdminBtn.addEventListener('click', closeAdminModal);
+
+    adminLoginBtn.addEventListener('click', () => {
+      const url = adminWsUrlInput.value.trim().replace(/\/+$/, '');
+      const password = adminPassInput.value;
+      if (!url.startsWith('ws://') && !url.startsWith('wss://')) {
         adminStatusMsg.textContent = '請輸入正確的 wss:// 或 ws:// 網址';
         return;
       }
@@ -794,4 +799,5 @@
     };
   </script>
 </body>
+</html>
 </html>
