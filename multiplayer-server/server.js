@@ -2,9 +2,9 @@
 // 安裝依賴: npm install ws
 // 啟動指令: node server.js
 
-const WebSocket = require('ws');
-const PORT = process.env.PORT || 8080;
-const wss = new WebSocket.Server({ port: PORT });
+import WebSocket, { WebSocketServer } from 'ws';
+   const PORT = process.env.PORT || 8080;
+   const wss = new WebSocketServer({ port: PORT });
 
 const COLORS = ['#f43f5e', '#3b82f6', '#10b981', '#f59e0b', '#a855f7', '#06b6d4'];
 const PLAYER_SIZE = 34;
