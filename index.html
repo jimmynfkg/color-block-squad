@@ -180,7 +180,7 @@
   </main>
 
   <!-- 隱藏的管理後台彈窗 (組合鍵 Ctrl + Shift + A / Cmd + Shift + A 開啟) -->
-  <div id="adminModal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+  <div id="adminModal" class="hidden fixed inset-0 z-[9999] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4" style="display: none;">
     <div class="w-full max-w-lg bg-slate-900 border border-rose-500/50 rounded-3xl p-6 shadow-2xl space-y-4">
       <div class="flex items-center justify-between">
         <h2 class="text-lg font-black text-rose-400">🔒 遊戲後台管理</h2>
@@ -605,15 +605,15 @@
         adminWsUrlInput.value = wsUrlInput.value.trim();
       }
       adminModal.classList.remove('hidden');
+      adminModal.style.display = 'flex';
       showToast('已透過組合鍵開啟管理後台');
     }
+    function closeAdminModal() {
+      adminModal.classList.add('hidden');
+      adminModal.style.display = 'none';
+    }
     toggleAdminBtn.addEventListener('click', openAdminModal);
-    closeAdminBtn.addEventListener('click', () => adminModal.classList.add('hidden'));
-
-    adminLoginBtn.addEventListener('click', () => {
-      const url = adminWsUrlInput.value.trim().replace(/\/+$/, '');
-      const password = adminPassInput.value;
-      if (!url.startsWith('ws://') && !url.startsWith('wss://')) {
+    closeAdminBtn.addEventListener('click', closeAdminModal);
         adminStatusMsg.textContent = '請輸入正確的 wss:// 或 ws:// 網址';
         return;
       }
