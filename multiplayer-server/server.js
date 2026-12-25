@@ -1,35 +1,212 @@
-import http from 'node:http';
-import crypto from 'node:crypto';
-import { WebSocketServer } from 'ws';
+// server.js - 彩色方塊小隊 Node.js + WebSocket 後端 (部署至 Render)
+// 安裝依賴: npm install ws
+// 啟動指令: node server.js
 
-const port=process.env.PORT||3000, rooms=new Map();
-const colors=['#f66','#f96','#fe6','#7d7','#4dd','#5af','#a7f','#e7c','#f88','#8df','#fc8','#b8f'];
-function makeLevel(max){const scale=Math.max(1,Math.ceil(max/4)), ground=[];let x=0;for(let i=0;i<10+scale*2;i++){const width=320+Math.floor(Math.random()*180),gap=90+scale*55+Math.floor(Math.random()*90);ground.push({x,w:width});x+=width+gap}return {ground,goal:x-80,length:x+300,scale}}
-function onGround(room,x){return room.level.ground.some(g=>x+28>g.x&&x<g.x+g.w)}
-const httpServer=http.createServer((req,res)=>{res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({ok:true,rooms:rooms.size}))});
-const wss=new WebSocketServer({server:httpServer});
-function send(ws,data){if(ws.readyState===1)ws.send(JSON.stringify(data))}
-function state(room){return [...room.players.values()].map(p=>({id:p.id,name:p.name,x:p.x,y:p.y,color:p.color,finished:p.finished,stackedOn:p.stackedOn,ropeTo:p.ropeTo}))}
-function broadcast(room){const data={type:'state',players:state(room),level:room.level,failed:room.failed,completed:room.completed,required:room.required};for(const p of room.players.values())send(p.ws,data)}
-function add(room,ws,name){const i=room.players.size;const p={id:crypto.randomUUID(),name:String(name||'玩家').slice(0,12),x:45+i*34,y:452,spawnX:45+i*34,vy:0,color:colors[i%colors.length],input:{},finished:false,stackedOn:null,ropeTo:null,ws};room.players.set(p.id,p);return p}
-wss.on('connection',ws=>{let room,p;ws.on('message',raw=>{let d;try{d=JSON.parse(raw)}catch{return}
- if(d.type==='create'){const max=Math.max(2,Math.min(32,Number(d.maxPlayers)||4));room={code:crypto.randomBytes(3).toString('hex').toUpperCase(),maxPlayers:max,required:2,players:new Map(),level:makeLevel(max),failed:false,completed:false};rooms.set(room.code,room);p=add(room,ws,d.name);p.host=true;send(ws,{type:'joined',code:room.code,id:p.id,host:true,maxPlayers:max});broadcast(room)}
- else if(d.type==='join'){room=rooms.get(String(d.code||'').toUpperCase());if(!room)return send(ws,{type:'error',message:'找不到房間'});if(room.players.size>=room.maxPlayers)return send(ws,{type:'error',message:'房間已滿'});p=add(room,ws,d.name);send(ws,{type:'joined',code:room.code,id:p.id,host:false,maxPlayers:room.maxPlayers});broadcast(room)}
- else if(d.type==='input'&&p&&!room.failed&&!room.completed)p.input=d.input||{}});
- ws.on('close',()=>{if(room&&p){room.players.delete(p.id);if(!room.players.size)rooms.delete(room.code);else broadcast(room)}})});
-setInterval(()=>{for(const room of rooms.values()){if(room.failed||room.completed){broadcast(room);continue}
- const list=[...room.players.values()];
- for(const p of list){const i=p.input||{};const speed=3;p.x+=i.r?speed:i.l?-speed:0;if(i.j&&p.y>=452)p.vy=-10;p.vy+=.4;p.y+=p.vy;
-  p.stackedOn=null;p.ropeTo=null;
-  for(const base of list){if(base!==p&&Math.abs(p.x-base.x)<24&&p.y+28<=base.y+8&&p.y+28+p.vy>=base.y){p.x=base.x;p.y=base.y-28;p.vy=0;p.stackedOn=base.id;break}}
-  if(p.input.rope){const target=list.find(q=>q!==p&&Math.abs(q.x-p.x)<500);if(target)p.ropeTo=target.id}
-  if(p.ropeTo){const target=room.players.get(p.ropeTo);if(target){target.x+=(p.x-target.x)*.08;target.y+=(p.y-target.y)*.02}}
-  if(p.y>=452&&onGround(room,p.x)){p.y=452;p.vy=0}
-  if(p.y>620){room.failed=true;room.failedAt=Date.now()}
-  if(p.x>=room.level.goal)p.finished=true
- }
- if(room.failed&&Date.now()-room.failedAt>1500){room.failed=false;for(const p of room.players.values()){p.x=p.spawnX;p.y=452;p.vy=0;p.finished=false;p.input={}}}
- room.completed=room.players.size>=room.required&&[...room.players.values()].every(p=>p.finished);broadcast(room)}},30);
-httpServer.listen(port,()=>console.log('listening on '+port));
+const WebSocket = require('ws');
+const PORT = process.env.PORT || 8080;
+const wss = new WebSocket.Server({ port: PORT });
+
+const COLORS = ['#f43f5e', '#3b82f6', '#10b981', '#f59e0b', '#a855f7', '#06b6d4'];
+const PLAYER_SIZE = 34;
+const GRAVITY = 1350;
+const MOVE_SPEED = 240;
+const JUMP_VEL = -540;
+const GROUND_Y = 360;
+const FALL_LIMIT_Y = 560;
+const ROPE_MAX_DIST = 340;
+const ROPE_PULL_FORCE = 420;
+
+const rooms = new Map();
+
+function generateLevel(maxPlayers) {
+  const n = Math.max(2, Math.min(6, Number(maxPlayers) || 2));
+  const gapWidth = 105 + (n - 2) * 32;
+  const midLen = 280 + (n - 2) * 70;
+  const platforms = [];
+  let cursorX = 0;
+
+  platforms.push({ x: cursorX, y: GROUND_Y, w: 320, h: 160, type: 'start' });
+  cursorX += 320 + gapWidth;
+
+  const midGaps = n >= 4 ? 2 : 1;
+  for (let i = 0; i < midGaps; i++) {
+    platforms.push({ x: cursorX, y: GROUND_Y - (i % 2 === 0 ? 18 : 0), w: midLen, h: 180, type: 'normal' });
+    platforms.push({ x: cursorX + 90, y: GROUND_Y - 90, w: 96, h: 24, type: 'block' });
+    cursorX += midLen + gapWidth + 15;
+  }
+
+  const goalX = cursorX + 120;
+  platforms.push({ x: cursorX, y: GROUND_Y, w: 340, h: 160, type: 'goal' });
+
+  return { platforms, goal: { x: goalX, y: GROUND_Y - 92, w: 72, h: 92 }, worldWidth: cursorX + 380, gapWidth };
+}
+
+function resetRoom(room) {
+  room.level = generateLevel(room.maxPlayers);
+  room.status = 'playing';
+  room.statusTimer = 0;
+  room.ropes = [];
+  room.players.forEach((p, idx) => {
+    p.x = 60 + idx * 54;
+    p.y = GROUND_Y - PLAYER_SIZE - 4;
+    p.vx = 0; p.vy = 0; p.onGround = false; p.atGoal = false;
+  });
+}
+
+function broadcastRoom(room) {
+  const payload = JSON.stringify({
+    type: 'state',
+    state: {
+      roomCode: room.code,
+      maxPlayers: room.maxPlayers,
+      level: room.level,
+      players: room.players,
+      ropes: room.ropes,
+      status: room.status
+    }
+  });
+  for (const client of room.clients) {
+    if (client.readyState === WebSocket.OPEN) client.send(payload);
+  }
+}
+
+wss.on('connection', (ws) => {
+  let currentRoom = null;
+  let playerId = 'p_' + Math.random().toString(36).slice(2, 8);
+
+  ws.on('message', (raw) => {
+    let msg;
+    try { msg = JSON.parse(raw); } catch { return; }
+
+    if (msg.type === 'join') {
+      const code = (msg.roomCode || 'TEAM1').toUpperCase().slice(0, 8);
+      if (!rooms.has(code)) {
+        const maxPlayers = Math.max(2, Math.min(6, Number(msg.maxPlayers) || 4));
+        rooms.set(code, {
+          code, maxPlayers,
+          level: generateLevel(maxPlayers),
+          players: [], clients: new Set(), inputs: {},
+          ropes: [], status: 'playing', statusTimer: 0
+        });
+      }
+      const room = rooms.get(code);
+      if (room.players.length >= room.maxPlayers) {
+        ws.send(JSON.stringify({ type: 'error', message: '房間已滿' }));
+        return;
+      }
+      currentRoom = room;
+      room.clients.add(ws);
+      room.players.push({
+        id: playerId,
+        name: String(msg.name || '方塊').slice(0, 10),
+        color: COLORS[room.players.length % COLORS.length],
+        x: 60 + room.players.length * 50,
+        y: GROUND_Y - PLAYER_SIZE - 4,
+        vx: 0, vy: 0, w: PLAYER_SIZE, h: PLAYER_SIZE,
+        onGround: false, atGoal: false
+      });
+      room.inputs[playerId] = { left: false, right: false, jump: false, rope: false };
+      ws.send(JSON.stringify({ type: 'joined', playerId }));
+      broadcastRoom(room);
+    }
+
+    if (msg.type === 'input' && currentRoom) {
+      currentRoom.inputs[playerId] = msg.input || {};
+    }
+    if (msg.type === 'restart' && currentRoom) {
+      resetRoom(currentRoom);
+    }
+  });
+
+  ws.on('close', () => {
+    if (!currentRoom) return;
+    currentRoom.clients.delete(ws);
+    currentRoom.players = currentRoom.players.filter(p => p.id !== playerId);
+    delete currentRoom.inputs[playerId];
+    if (currentRoom.players.length === 0) rooms.delete(currentRoom.code);
+  });
+});
+
+// 伺服器物理與判定迴圈 (30Hz)
+const DT = 1 / 30;
+setInterval(() => {
+  for (const room of rooms.values()) {
+    if (room.status !== 'playing') {
+      room.statusTimer -= DT;
+      if (room.statusTimer <= 0) resetRoom(room);
+      broadcastRoom(room);
+      continue;
+    }
+
+    for (const p of room.players) {
+      const inp = room.inputs[p.id] || {};
+      p.vx = (inp.right ? MOVE_SPEED : 0) - (inp.left ? MOVE_SPEED : 0);
+      if (inp.jump && p.onGround) { p.vy = JUMP_VEL; p.onGround = false; }
+      p.vy += GRAVITY * DT;
+      p.x = Math.max(0, Math.min(room.level.worldWidth - p.w, p.x + p.vx * DT));
+      p.y += p.vy * DT;
+      p.onGround = false;
+
+      for (const plat of room.level.platforms) {
+        if (p.x + p.w > plat.x && p.x < plat.x + plat.w) {
+          if (p.vy >= 0 && p.y + p.h >= plat.y && p.y + p.h - p.vy * DT <= plat.y + 18) {
+            p.y = plat.y - p.h; p.vy = 0; p.onGround = true;
+          }
+        }
+      }
+    }
+
+    // 互相堆疊碰撞
+    for (let i = 0; i < room.players.length; i++) {
+      for (let j = 0; j < room.players.length; j++) {
+        if (i === j) continue;
+        const a = room.players[i], b = room.players[j];
+        if (a.x + a.w > b.x + 4 && a.x < b.x + b.w - 4) {
+          if (a.vy >= 0 && a.y + a.h >= b.y && a.y + a.h - a.vy * DT <= b.y + 16) {
+            a.y = b.y - a.h; a.vy = 0; a.onGround = true;
+          }
+        }
+      }
+    }
+
+    // 繫繩拉人
+    room.ropes = [];
+    for (const p of room.players) {
+      if (!(room.inputs[p.id] || {}).rope) continue;
+      let target = null, minDist = ROPE_MAX_DIST;
+      for (const o of room.players) {
+        if (o.id === p.id || o.x >= p.x - 20) continue;
+        const d = Math.hypot(p.x - o.x, p.y - o.y);
+        if (d < minDist) { minDist = d; target = o; }
+      }
+      if (target) {
+        const dx = p.x - target.x, dy = p.y - target.y;
+        const len = Math.max(1, Math.hypot(dx, dy));
+        target.x += (dx / len) * ROPE_PULL_FORCE * DT;
+        target.y += (dy / len) * ROPE_PULL_FORCE * DT - 80 * DT;
+        target.vy = Math.min(target.vy, 60);
+        room.ropes.push({ fromX: p.x + p.w/2, fromY: p.y + p.h/2, toX: target.x + target.w/2, toY: target.y + target.h/2 });
+      }
+    }
+
+    // 掉落失敗與通關判定 (至少 2 名玩家)
+    if (room.players.some(p => p.y > FALL_LIMIT_Y)) {
+      room.status = 'failed'; room.statusTimer = 2.0;
+    } else {
+      const g = room.level.goal;
+      let goalCount = 0;
+      for (const p of room.players) {
+        p.atGoal = (p.x + p.w > g.x && p.x < g.x + g.w && p.y + p.h > g.y && p.y < g.y + g.h);
+        if (p.atGoal) goalCount++;
+      }
+      if (room.players.length >= 2 && goalCount === room.players.length) {
+        room.status = 'cleared'; room.statusTimer = 3.0;
+      }
+    }
+    broadcastRoom(room);
+  }
+}, 1000 / 30);
+
+console.log('彩色方塊小隊 WebSocket Server running on port ' + PORT);
 
 
