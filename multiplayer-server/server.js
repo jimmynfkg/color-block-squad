@@ -16,10 +16,6 @@ const server = http.createServer((req, res) => {
 
 const wss = new WebSocketServer({ server });
 
-
-const PORT = process.env.PORT || 8080;
-const wss = new WebSocketServer({ port: PORT });
-
 // =========================================================================
 // 後台安全設定：使用單向雜湊 (scrypt + salt)，且無任何「修改密碼」的 API
 // 1. 若要產生自己的雜湊值，請在本機終端機執行：
@@ -585,7 +581,6 @@ setInterval(() => {
   }
 }, 1000 / 30);
 
-console.log(`彩色方塊小隊 WebSocket Server running on port ${PORT}`);
 server.listen(PORT, () => {
   console.log(`彩色方塊小隊 WebSocket Server running on port ${PORT}`);
 });
