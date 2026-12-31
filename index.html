@@ -95,18 +95,18 @@
           <label class="block text-xs text-slate-400 mb-1">連線模式</label>
           <div class="grid grid-cols-2 gap-2">
             <button id="modeLocalBtn" type="button"
-              class="py-2 rounded-xl text-xs font-bold border transition bg-emerald-500/20 border-emerald-400 text-emerald-300">
+              class="py-2 rounded-xl text-xs font-bold border transition bg-slate-800 border-slate-600 text-slate-300">
               本機試玩 (含隊友)
             </button>
             <button id="modeOnlineBtn" type="button"
-              class="py-2 rounded-xl text-xs font-bold border transition bg-slate-800 border-slate-600 text-slate-300">
+              class="py-2 rounded-xl text-xs font-bold border transition bg-sky-500/20 border-sky-400 text-sky-300">
               線上 WebSocket
             </button>
           </div>
         </div>
 
         <div id="wsUrlWrap" class="hidden">
-          <label class="block text-xs text-slate-400 mb-1">Render 後端 WebSocket 網址</label>
+          <label class="block text-xs text-slate-400 mb-1">Render 後端 WebSocket 網址（已自動帶入，可留空免填）</label>
           <input id="wsUrlInput" type="text" placeholder="wss://你的專案名稱.onrender.com"
             class="w-full px-3.5 py-2 rounded-xl bg-slate-800 border border-sky-500/60 focus:border-sky-400 focus:outline-none text-xs font-mono" />
         </div>
@@ -237,6 +237,9 @@
     // =========================================================================
     // 狀態與 DOM 取得
     // =========================================================================
+    // 👉 在這裡填入你部署好的 Render WebSocket 網址，之後玩家打開網頁就會自動連線免填！
+    const DEFAULT_WS_URL = 'wss://你的專案名稱.onrender.com';
+
     const COLORS = ['#f43f5e', '#3b82f6', '#10b981', '#f59e0b', '#a855f7', '#06b6d4'];
     const PLAYER_SIZE = 34;
     const GRAVITY = 1350;
@@ -247,7 +250,7 @@
     const ROPE_MAX_DIST = 340;
     const ROPE_PULL_FORCE = 420;
 
-    let mode = 'local'; // 'local' | 'online'
+    let mode = 'online'; // 預設自動為 'online' | 'local'
     let ws = null;
     let adminWs = null;
     let myPlayerId = null;
@@ -623,11 +626,14 @@
       }
 
       // 線上 WebSocket 模式
-      const url = wsUrlInput.value.trim().replace(/\/+$/, '');
+      const rawUrl = wsUrlInput.value.trim() || localStorage.getItem('saved_ws_url') || DEFAULT_WS_URL;
+      const url = rawUrl.replace(/\/+$/, '');
       if (!url.startsWith('ws://') && !url.startsWith('wss://')) {
-        showToast('請輸入正確的 wss:// 或 ws:// 網址');
+        showToast('請先在程式碼設定 DEFAULT_WS_URL 或填入 wss:// 網址');
         return;
       }
+      localStorage.setItem('saved_ws_url', url);
+      wsUrlInput.value = url;
       setConnBadge('連線中...', 'bg-amber-500/20 text-amber-300 border-amber-400/50');
       try {
         if (ws) ws.close();
@@ -736,8 +742,8 @@
     // 管理後台邏輯 (搭配 server.js 單向雜湊驗證)
     // =========================================================================
     function openAdminModal() {
-      if (!adminWsUrlInput.value && wsUrlInput.value) {
-        adminWsUrlInput.value = wsUrlInput.value.trim();
+      if (!adminWsUrlInput.value) {
+        adminWsUrlInput.value = (wsUrlInput.value.trim() || localStorage.getItem('saved_ws_url') || DEFAULT_WS_URL).replace(/\/+$/, '');
       }
       adminModal.classList.remove('hidden');
       adminModal.style.display = 'flex';
@@ -984,6 +990,12 @@
     }
 
     window.onload = () => {
+      // 自動帶入上次連線或預設的後端網址
+      const savedUrl = localStorage.getItem('saved_ws_url') || DEFAULT_WS_URL;
+      if (savedUrl && savedUrl !== 'wss://你的專案名稱.onrender.com') {
+        wsUrlInput.value = savedUrl;
+        adminWsUrlInput.value = savedUrl;
+      }
       resizeCanvas();
       requestAnimationFrame(gameLoop);
     };
