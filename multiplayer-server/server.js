@@ -3,7 +3,19 @@
 // 啟動指令: node server.js (相容 package.json 含 "type": "module")
 
 import WebSocket, { WebSocketServer } from 'ws';
+import http from 'http';
 import crypto from 'crypto';
+
+const PORT = process.env.PORT || 8080;
+
+// 建立 HTTP 伺服器回應 Render 健康檢查與瀏覽器直接開啟
+const server = http.createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+  res.end('彩色方塊小隊 WebSocket 伺服器運作中！');
+});
+
+const wss = new WebSocketServer({ server });
+
 
 const PORT = process.env.PORT || 8080;
 const wss = new WebSocketServer({ port: PORT });
@@ -574,3 +586,6 @@ setInterval(() => {
 }, 1000 / 30);
 
 console.log(`彩色方塊小隊 WebSocket Server running on port ${PORT}`);
+server.listen(PORT, () => {
+  console.log(`彩色方塊小隊 WebSocket Server running on port ${PORT}`);
+});
