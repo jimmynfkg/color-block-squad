@@ -105,8 +105,8 @@
           </div>
         </div>
 
-        <div id="wsUrlWrap" class="hidden">
-          <label class="block text-xs text-slate-400 mb-1">Render 後端 WebSocket 網址（已自動帶入，可留空免填）</label>
+        <div id="wsUrlWrap" class="hidden" style="display: none;">
+          <label class="block text-xs text-slate-400 mb-1">Render 後端 WebSocket 網址（已自動帶入）</label>
           <input id="wsUrlInput" type="text" placeholder="wss://你的專案名稱.onrender.com"
             class="w-full px-3.5 py-2 rounded-xl bg-slate-800 border border-sky-500/60 focus:border-sky-400 focus:outline-none text-xs font-mono" />
         </div>
@@ -319,6 +319,15 @@
       modeLocalBtn.className = 'py-2 rounded-xl text-xs font-bold border transition bg-emerald-500/20 border-emerald-400 text-emerald-300';
       modeOnlineBtn.className = 'py-2 rounded-xl text-xs font-bold border transition bg-slate-800 border-slate-600 text-slate-300';
       wsUrlWrap.classList.add('hidden');
+      wsUrlWrap.style.display = 'none';
+    });
+
+    modeOnlineBtn.addEventListener('click', () => {
+      mode = 'online';
+      modeOnlineBtn.className = 'py-2 rounded-xl text-xs font-bold border transition bg-sky-500/20 border-sky-400 text-sky-300';
+      modeLocalBtn.className = 'py-2 rounded-xl text-xs font-bold border transition bg-slate-800 border-slate-600 text-slate-300';
+      wsUrlWrap.classList.add('hidden');
+      wsUrlWrap.style.display = 'none';
     });
 
     modeOnlineBtn.addEventListener('click', () => {
@@ -1001,5 +1010,4 @@
     };
   </script>
 </body>
-</html>
 </html>
