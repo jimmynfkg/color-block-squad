@@ -17,27 +17,7 @@ const wss = new WebSocketServer({ port: PORT });
 // =========================================================================
 const ADMIN_PASS_HASH = process.env.ADMIN_PASS_HASH || '';
 
-/**
- * 驗證管理員密碼 (單向雜湊 + 防止時序攻擊的常數時間比對)
- */
-function verifyAdminPassword(inputPassword) {
-  if (!ADMIN_PASS_HASH || !ADMIN_PASS_HASH.includes(':')) {
-    return false;
-  }
-  const [salt, savedHashHex] = ADMIN_PASS_HASH.split(':');
-  if (!salt || !savedHashHex) return false;
-
-  try {
-    const derivedKey = crypto.scryptSync(String(inputPassword || ''), salt, 64);
-    const savedKey = Buffer.from(savedHashHex, 'hex');
-    if (derivedKey.length !== savedKey.length) return false;
-    return crypto.timingSafeEqual(derivedKey, savedKey);
-  } catch {
-    return false;
-  }
-}
-
-// 遊戲共用常數
+// 遊戲物理與房間常數
 const COLORS = ['#f43f5e', '#3b82f6', '#10b981', '#f59e0b', '#a855f7', '#06b6d4'];
 const PLAYER_SIZE = 34;
 const GRAVITY = 1350;
@@ -48,61 +28,129 @@ const FALL_LIMIT_Y = 560;
 const ROPE_MAX_DIST = 340;
 const ROPE_PULL_FORCE = 420;
 
-// 存放所有房間狀態 (key: 房間代碼)
 const rooms = new Map();
 
 /**
- * 依據房主設定的最大玩家數動態產生平台地圖與洞寬
+ * 驗證管理員密碼 (使用 scrypt + 隨機鹽值 + 常數時間比對)
  */
-function generateLevel(maxPlayers) {
+function verifyAdminPassword(password) {
+  if (!ADMIN_PASS_HASH || typeof password !== 'string') return false;
+  const parts = ADMIN_PASS_HASH.split(':');
+  if (parts.length !== 2) return false;
+  const [salt, keyHex] = parts;
+  try {
+    const keyBuf = Buffer.from(keyHex, 'hex');
+    const derivedBuf = crypto.scryptSync(password, salt, 64);
+    if (keyBuf.length !== derivedBuf.length) return false;
+    return crypto.timingSafeEqual(keyBuf, derivedBuf);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 依據房主設定的最大玩家數與目前關卡數動態產生「瑪利歐風格長關卡」
+ * 包含：浮空平台、問號磚塊(qblock)、金幣(coins)、彈簧墊(springs)
+ */
+function generateLevel(maxPlayers, stage = 1) {
   const n = Math.max(2, Math.min(6, Number(maxPlayers) || 2));
-  const gapWidth = 105 + (n - 2) * 32; // 人數越多洞越寬
-  const midLen = 280 + (n - 2) * 70;
+  const s = Math.max(1, Number(stage) || 1);
+  const gapWidth = 105 + (n - 2) * 26 + (s - 1) * 16;
+  const midLen = Math.max(180, 310 + (n - 2) * 40 - (s - 1) * 18);
   const platforms = [];
+  const qblocks = [];
+  const coins = [];
+  const springs = [];
+  const items = []; // 已從問號磚塊彈出的道具 (mushroom / star)
   let cursorX = 0;
 
-  // 起始平台
-  platforms.push({ x: cursorX, y: GROUND_Y, w: 320, h: 160, type: 'start' });
-  cursorX += 320 + gapWidth;
+  // 起始平台 + 引導金幣
+  platforms.push({ x: cursorX, y: GROUND_Y, w: 360, h: 160, type: 'start' });
+  for (let c = 0; c < 3; c++) {
+    coins.push({ id: `coin_start_${c}`, x: 180 + c * 38, y: GROUND_Y - 46, collected: false });
+  }
+  cursorX += 360 + gapWidth;
 
-  // 中段平台與階梯 (人數 >= 4 會多一個缺口)
-  const midGaps = n >= 4 ? 2 : 1;
+  // 中段長關卡 (至少 3 段，隨關卡增加)
+  const midGaps = (n >= 4 ? 4 : 3) + Math.min(4, s - 1);
   for (let i = 0; i < midGaps; i++) {
-    platforms.push({
-      x: cursorX,
-      y: GROUND_Y - (i % 2 === 0 ? 18 : 0),
-      w: midLen,
-      h: 180,
-      type: 'normal'
+    const yOffset = (i % 2 === 0 ? 20 : -12) + Math.min(26, (s - 1) * 7) * (i % 2 === 0 ? 1 : -0.5);
+    const platY = GROUND_Y - yOffset;
+    platforms.push({ x: cursorX, y: platY, w: midLen, h: 180, type: 'normal' });
+
+    // 瑪利歐風格問號磚塊 (位於平台上方，可由下往上頂出道具)
+    const qbX = cursorX + Math.floor(midLen * 0.45);
+    const qbY = platY - 108;
+    qblocks.push({
+      id: `qb_${i}`,
+      x: qbX,
+      y: qbY,
+      w: 36,
+      h: 36,
+      hit: false,
+      reward: i % 3 === 1 ? 'star' : (i % 2 === 0 ? 'mushroom' : 'coin')
     });
-    // 小高台鼓勵堆疊
+
+    // 缺口上方弧形金幣
+    for (let k = -1; k <= 1; k++) {
+      coins.push({
+        id: `coin_gap_${i}_${k}`,
+        x: cursorX - gapWidth / 2 + k * 34,
+        y: platY - 82 + Math.abs(k) * 18,
+        collected: false
+      });
+    }
+
+    // 偶數段放置彈簧墊，讓玩家彈跳飛越寬缺口
+    if (i % 2 === 0) {
+      springs.push({
+        id: `sp_${i}`,
+        x: cursorX + midLen - 54,
+        y: platY - 18,
+        w: 42,
+        h: 18
+      });
+    }
+
+    // 浮空高台 (鼓勵探索與堆疊)
     platforms.push({
-      x: cursorX + 90,
-      y: GROUND_Y - 90,
-      w: 96,
-      h: 24,
+      x: cursorX + Math.floor(midLen * 0.2),
+      y: platY - 96,
+      w: 76,
+      h: 22,
       type: 'block'
     });
-    cursorX += midLen + gapWidth + 15;
+
+    cursorX += midLen + gapWidth + (i % 2 === 1 ? 16 : 0);
   }
 
   // 終點平台
-  const goalX = cursorX + 120;
-  platforms.push({ x: cursorX, y: GROUND_Y, w: 340, h: 160, type: 'goal' });
+  const goalX = cursorX + 140;
+  platforms.push({ x: cursorX, y: GROUND_Y, w: 380, h: 160, type: 'goal' });
 
   return {
     platforms,
+    qblocks,
+    coins,
+    springs,
+    items,
     goal: { x: goalX, y: GROUND_Y - 92, w: 72, h: 92 },
-    worldWidth: cursorX + 380,
-    gapWidth
+    worldWidth: cursorX + 420,
+    gapWidth,
+    stage: s
   };
 }
 
 /**
- * 重置房間回合 (掉落失敗或通關後自動重新開始)
+ * 重置房間回合 (掉落失敗重試同關，通關則進入下一關)
  */
-function resetRoom(room) {
-  room.level = generateLevel(room.maxPlayers);
+function resetRoom(room, advanceStage = false) {
+  if (advanceStage) {
+    room.stage = (room.stage || 1) + 1;
+  } else if (typeof room.score !== 'number') {
+    room.score = 0;
+  }
+  room.level = generateLevel(room.maxPlayers, room.stage || 1);
   room.status = 'playing';
   room.statusTimer = 0;
   room.ropes = [];
@@ -113,6 +161,8 @@ function resetRoom(room) {
     p.vy = 0;
     p.onGround = false;
     p.atGoal = false;
+    p.boostTimer = 0;
+    p.starTimer = 0;
   });
 }
 
@@ -125,6 +175,8 @@ function broadcastRoom(room) {
     state: {
       roomCode: room.code,
       maxPlayers: room.maxPlayers,
+      stage: room.stage || 1,
+      score: room.score || 0,
       level: room.level,
       players: room.players,
       ropes: room.ropes,
@@ -257,7 +309,9 @@ wss.on('connection', (ws) => {
         rooms.set(code, {
           code,
           maxPlayers,
-          level: generateLevel(maxPlayers),
+          stage: 1,
+          score: 0,
+          level: generateLevel(maxPlayers, 1),
           players: [],
           clients: new Set(),
           inputs: {},
@@ -287,7 +341,9 @@ wss.on('connection', (ws) => {
         w: PLAYER_SIZE,
         h: PLAYER_SIZE,
         onGround: false,
-        atGoal: false
+        atGoal: false,
+        boostTimer: 0,
+        starTimer: 0
       });
       room.inputs[playerId] = { left: false, right: false, jump: false, rope: false };
 
@@ -328,7 +384,7 @@ setInterval(() => {
     if (room.status !== 'playing') {
       room.statusTimer -= DT;
       if (room.statusTimer <= 0) {
-        resetRoom(room);
+        resetRoom(room, room.status === 'cleared');
       }
       broadcastRoom(room);
       continue;
@@ -336,10 +392,15 @@ setInterval(() => {
 
     // 更新玩家移動、重力與平台碰撞
     for (const p of room.players) {
+      p.boostTimer = Math.max(0, (p.boostTimer || 0) - DT);
+      p.starTimer = Math.max(0, (p.starTimer || 0) - DT);
+      const speedMult = p.starTimer > 0 ? 1.32 : (p.boostTimer > 0 ? 1.18 : 1.0);
+      const jumpMult = p.boostTimer > 0 ? 1.14 : 1.0;
+
       const inp = room.inputs[p.id] || {};
-      p.vx = (inp.right ? MOVE_SPEED : 0) - (inp.left ? MOVE_SPEED : 0);
+      p.vx = ((inp.right ? MOVE_SPEED : 0) - (inp.left ? MOVE_SPEED : 0)) * speedMult;
       if (inp.jump && p.onGround) {
-        p.vy = JUMP_VEL;
+        p.vy = JUMP_VEL * jumpMult;
         p.onGround = false;
       }
       p.vy += GRAVITY * DT;
@@ -354,6 +415,77 @@ setInterval(() => {
             p.vy = 0;
             p.onGround = true;
           }
+        }
+      }
+
+      // 問號磚塊碰撞 (由下往上頂撞彈出金幣或道具)
+      for (const qb of (room.level.qblocks || [])) {
+        if (p.x + p.w > qb.x && p.x < qb.x + qb.w) {
+          // 頂到磚塊底部
+          if (p.vy < 0 && p.y <= qb.y + qb.h && p.y - p.vy * DT >= qb.y + qb.h - 14) {
+            p.y = qb.y + qb.h;
+            p.vy = 60;
+            if (!qb.hit) {
+              qb.hit = true;
+              if (qb.reward === 'coin') {
+                room.score = (room.score || 0) + 100;
+              } else {
+                room.level.items.push({
+                  id: `item_${qb.id}`,
+                  kind: qb.reward,
+                  x: qb.x + 6,
+                  y: qb.y - 30,
+                  vx: 75,
+                  vy: -160,
+                  w: 24,
+                  h: 24,
+                  collected: false
+                });
+              }
+            }
+          } else if (p.vy >= 0 && p.y + p.h >= qb.y && p.y + p.h - p.vy * DT <= qb.y + 14) {
+            p.y = qb.y - p.h;
+            p.vy = 0;
+            p.onGround = true;
+          }
+        }
+      }
+
+      // 彈簧墊 (高彈跳)
+      for (const sp of (room.level.springs || [])) {
+        if (p.x + p.w > sp.x && p.x < sp.x + sp.w && p.y + p.h >= sp.y && p.y + p.h <= sp.y + sp.h + 14 && p.vy >= 0) {
+          p.vy = JUMP_VEL * 1.48;
+          p.onGround = false;
+        }
+      }
+
+      // 金幣收集
+      for (const c of (room.level.coins || [])) {
+        if (!c.collected && Math.hypot((p.x + p.w / 2) - c.x, (p.y + p.h / 2) - c.y) < 30) {
+          c.collected = true;
+          room.score = (room.score || 0) + 50;
+        }
+      }
+    }
+
+    // 更新已彈出的道具 (超級菇 / 無敵星) 與玩家拾取
+    for (const item of (room.level.items || [])) {
+      if (item.collected) continue;
+      item.vy += GRAVITY * 0.7 * DT;
+      item.x += item.vx * DT;
+      item.y += item.vy * DT;
+      for (const plat of room.level.platforms) {
+        if (item.x + item.w > plat.x && item.x < plat.x + plat.w && item.vy >= 0 && item.y + item.h >= plat.y && item.y + item.h - item.vy * DT <= plat.y + 18) {
+          item.y = plat.y - item.h;
+          item.vy = item.kind === 'star' ? -280 : 0;
+        }
+      }
+      for (const p of room.players) {
+        if (p.x + p.w > item.x && p.x < item.x + item.w && p.y + p.h > item.y && p.y < item.y + item.h) {
+          item.collected = true;
+          room.score = (room.score || 0) + 200;
+          if (item.kind === 'mushroom') p.boostTimer = 10;
+          if (item.kind === 'star') p.starTimer = 8;
         }
       }
     }
@@ -393,8 +525,8 @@ setInterval(() => {
         const dy = p.y - target.y;
         const len = Math.max(1, Math.hypot(dx, dy));
         target.x += (dx / len) * ROPE_PULL_FORCE * DT;
-        target.y += (dy / len) * ROPE_PULL_FORCE * DT - 80 * DT;
-        target.vy = Math.min(target.vy, 60);
+        target.y += (dy / len) * ROPE_PULL_FORCE * DT;
+        target.vy = Math.min(target.vy, -80);
         room.ropes.push({
           fromX: p.x + p.w / 2,
           fromY: p.y + p.h / 2,
@@ -404,8 +536,19 @@ setInterval(() => {
       }
     }
 
-    // 掉落失敗與合作通關判定 (至少 2 名玩家且全部抵達終點)
-    if (room.players.some((p) => p.y > FALL_LIMIT_Y)) {
+    // 掉落失敗與合作通關判定 (無敵星玩家掉下去會自動彈回上方)
+    let anyFatalFall = false;
+    for (const p of room.players) {
+      if (p.y > FALL_LIMIT_Y) {
+        if (p.starTimer > 0) {
+          p.y = GROUND_Y - 120;
+          p.vy = -480;
+        } else {
+          anyFatalFall = true;
+        }
+      }
+    }
+    if (anyFatalFall) {
       room.status = 'failed';
       room.statusTimer = 2.0;
     } else {
@@ -431,4 +574,3 @@ setInterval(() => {
 }, 1000 / 30);
 
 console.log(`彩色方塊小隊 WebSocket Server running on port ${PORT}`);
-
