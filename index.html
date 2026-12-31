@@ -330,13 +330,6 @@
       wsUrlWrap.style.display = 'none';
     });
 
-    modeOnlineBtn.addEventListener('click', () => {
-      mode = 'online';
-      modeOnlineBtn.className = 'py-2 rounded-xl text-xs font-bold border transition bg-sky-500/20 border-sky-400 text-sky-300';
-      modeLocalBtn.className = 'py-2 rounded-xl text-xs font-bold border transition bg-slate-800 border-slate-600 text-slate-300';
-      wsUrlWrap.classList.remove('hidden');
-    });
-
     // 部署彈窗
     toggleDeployBtn.addEventListener('click', () => deployModal.classList.remove('hidden'));
     closeDeployBtn.addEventListener('click', () => deployModal.classList.add('hidden'));
@@ -634,8 +627,8 @@
         return;
       }
 
-      // 線上 WebSocket 模式
-      const rawUrl = wsUrlInput.value.trim() || localStorage.getItem('saved_ws_url') || DEFAULT_WS_URL;
+      // 線上 WebSocket 模式 (永遠優先使用預設的 Render 正確網址)
+      const rawUrl = DEFAULT_WS_URL || wsUrlInput.value.trim() || localStorage.getItem('saved_ws_url');
       const url = rawUrl.replace(/\/+$/, '');
       if (!url.startsWith('ws://') && !url.startsWith('wss://')) {
         showToast('請先在程式碼設定 DEFAULT_WS_URL 或填入 wss:// 網址');
@@ -670,11 +663,17 @@
           showToast(msg.message || '發生錯誤');
         }
       };
-      ws.onerror = () => {
-        setConnBadge('連線失敗', 'bg-rose-500/20 text-rose-300 border-rose-400/50');
+      ws.onerror = (err) => {
+        console.error('WebSocket error:', err);
+        setConnBadge('連線失敗 (檢查網路/網址)', 'bg-rose-500/20 text-rose-300 border-rose-400/50');
+        showToast('無法建立 WebSocket 連線，請檢查 F12 Console');
       };
-      ws.onclose = () => {
-        setConnBadge('已斷線', 'bg-slate-700 text-slate-300 border-slate-600');
+      ws.onclose = (e) => {
+        const reason = e.code === 1006 ? '連線被中斷 (1006)' : `已斷線 (${e.code})`;
+        setConnBadge(reason, 'bg-slate-700 text-slate-300 border-slate-600');
+        if (!e.wasClean && mode === 'online') {
+          showToast(`連線中斷 (code: ${e.code})，請再按一次進入房間`);
+        }
       };
     });
 
@@ -999,8 +998,8 @@
     }
 
     window.onload = () => {
-      // 自動帶入上次連線或預設的後端網址
-      const savedUrl = localStorage.getItem('saved_ws_url') || DEFAULT_WS_URL;
+      // 強制帶入預設的正確後端網址，避免被舊的 localStorage 蓋掉
+      const savedUrl = DEFAULT_WS_URL || localStorage.getItem('saved_ws_url');
       if (savedUrl && savedUrl !== 'wss://你的專案名稱.onrender.com') {
         wsUrlInput.value = savedUrl;
         adminWsUrlInput.value = savedUrl;
